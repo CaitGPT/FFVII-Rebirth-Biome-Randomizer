@@ -164,18 +164,28 @@ class PersistentDispatch {
         if(lua->get_stack_size()<top){shared->fault=true;log("persistent stack imbalance; stopped");}
         shared->dispatching=false;
     }
+public:
+    // spawn-fill.txt beside dlls\ containing "off": a test switch that leaves every camp to the game (read once).
+    static bool spawn_fill_off() noexcept {
+        static const bool off=mod_file(L"spawn-fill.txt")=="off";
+        return off;
+    }
     // dispatch-host.txt beside dlls\: "tick" or "any". Missing or unreadable means "any".
     static std::string host_mode() noexcept {
+        const auto value=mod_file(L"dispatch-host.txt");
+        return value=="tick" || value=="any" ? value : std::string{};
+    }
+    static std::string mod_file(const wchar_t* name) noexcept {
         try {
             HMODULE self{};
             if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                   reinterpret_cast<LPCWSTR>(&PersistentDispatch::host_mode),&self)) return {};
+                                   reinterpret_cast<LPCWSTR>(&PersistentDispatch::mod_file),&self)) return {};
             wchar_t path[MAX_PATH*2]{};
             const auto length=GetModuleFileNameW(self,path,MAX_PATH*2);
             if(!length || length>=MAX_PATH*2) return {};
             std::wstring file(path,length);
             for(int up=0;up<2;++up) {const auto slash=file.find_last_of(L"\\/");if(slash==std::wstring::npos) return {};file.resize(slash);}
-            file+=L"\\dispatch-host.txt";
+            file+=L"\\";file+=name;
             const auto handle=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
             if(handle==INVALID_HANDLE_VALUE) return {};
             char buffer[16]{};DWORD read{};
@@ -184,7 +194,7 @@ class PersistentDispatch {
             if(!ok) return {};
             std::string value(buffer,read);
             while(!value.empty() && (value.back()=='\n' || value.back()=='\r' || value.back()==' ')) value.pop_back();
-            return value=="tick" || value=="any" ? value : std::string{};
+            return value;
         } catch(...) {return {};}
     }
 public:
@@ -198,7 +208,8 @@ public:
         state->tick=RC::Unreal::FName(L"ReceiveTick",RC::Unreal::FNAME_Find);
         const auto mode=host_mode();
         state->tick_only=mode=="tick" && state->tick.GetComparisonIndex()!=0;
-        log("dispatch host="+std::string(state->tick_only?"tick":"any")+" (requested "+(mode.empty()?"default":mode)+")");
+        log("dispatch host="+std::string(state->tick_only?"tick":"any")+" (requested "+(mode.empty()?"default":mode)+
+            ") spawn_fill="+(spawn_fill_off()?"off":"on"));
         auto shared=state;
         RC::Unreal::Hook::RegisterProcessEventPreCallback([shared](auto* a,auto* f,void* p){dispatch(shared,a,f,p);});
     }

@@ -478,6 +478,8 @@ std::vector<std::wstring> prepare_spawn_level(RC::Unreal::UObject* level,long lo
         ++spawn_seen;
         const auto camp=camp_of(full);
         if(!spawn_camps.contains(camp)) continue;
+        // Test switch: with fills off no camp is ever ready, so no table row is changed either; the tick still runs.
+        if(PersistentDispatch::spawn_fill_off()) continue;
         const int filled=spawn::fill(actor);
         if(filled<0) {++spawn_refused;continue;}
         spawn_filled+=static_cast<unsigned long long>(filled);
