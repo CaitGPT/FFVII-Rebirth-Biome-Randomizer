@@ -50,6 +50,11 @@ class PersistentDispatch {
 #endif
         Clock::time_point next{},refresh{};
         RC::Unreal::FName begin,end;
+        // Which game event our tick runs inside. "any" (the released behaviour) uses the first event
+        // after the period, wherever the game is; "tick" waits for an actor's ReceiveTick, where the
+        // game's own Blueprint logic runs every frame. Chosen by dispatch-host.txt in the mod folder.
+        RC::Unreal::FName tick;
+        bool tick_only{};
         bool exiting{};
         // The installed SDK spells FName as class; the historical headers
         // spell it struct, changing this getter's mangled return type.
@@ -100,6 +105,10 @@ class PersistentDispatch {
                 shared->exiting=true;return;
             }
         }
+        if(shared->tick_only && !(called==shared->tick)) return;
+        // Names only (copied now): the host object may not survive the tick, so nothing else of it is read later.
+        const RC::Unreal::FName host_function=called;
+        const RC::Unreal::FName host_object=shared->name(actor);
         auto* lua=shared->current;
         const int top=lua->get_stack_size();
         shared->dispatching=true;
@@ -115,7 +124,8 @@ class PersistentDispatch {
                     const auto at=Clock::now();
                     if(at-shared->slow_logged>=std::chrono::seconds(1)) {
                         log("slow_tick ms="+std::to_string(elapsed)+" nested_events="+std::to_string(shared->nested)+
-                            " unlogged_since_last="+std::to_string(shared->slow_unlogged));
+                            " unlogged_since_last="+std::to_string(shared->slow_unlogged)+
+                            " host="+ascii(host_function.ToString())+" on="+ascii(host_object.ToString()));
                         shared->slow_logged=at;shared->slow_unlogged=0;
                     } else ++shared->slow_unlogged;
                 }
@@ -154,6 +164,29 @@ class PersistentDispatch {
         if(lua->get_stack_size()<top){shared->fault=true;log("persistent stack imbalance; stopped");}
         shared->dispatching=false;
     }
+    // dispatch-host.txt beside dlls\: "tick" or "any". Missing or unreadable means "any".
+    static std::string host_mode() noexcept {
+        try {
+            HMODULE self{};
+            if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCWSTR>(&PersistentDispatch::host_mode),&self)) return {};
+            wchar_t path[MAX_PATH*2]{};
+            const auto length=GetModuleFileNameW(self,path,MAX_PATH*2);
+            if(!length || length>=MAX_PATH*2) return {};
+            std::wstring file(path,length);
+            for(int up=0;up<2;++up) {const auto slash=file.find_last_of(L"\\/");if(slash==std::wstring::npos) return {};file.resize(slash);}
+            file+=L"\\dispatch-host.txt";
+            const auto handle=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(handle==INVALID_HANDLE_VALUE) return {};
+            char buffer[16]{};DWORD read{};
+            const bool ok=ReadFile(handle,buffer,sizeof(buffer)-1,&read,nullptr);
+            CloseHandle(handle);
+            if(!ok) return {};
+            std::string value(buffer,read);
+            while(!value.empty() && (value.back()=='\n' || value.back()=='\r' || value.back()==' ')) value.pop_back();
+            return value=="tick" || value=="any" ? value : std::string{};
+        } catch(...) {return {};}
+    }
 public:
     explicit PersistentDispatch(DWORD (*thread)()){state->window_thread=thread;}
     void install() {
@@ -162,6 +195,10 @@ public:
         if(!state->name){state->fault=true;log("pinned name getter unavailable; stopped");return;}
         state->begin=RC::Unreal::FName(L"ReceiveBeginPlay",RC::Unreal::FNAME_Find);
         state->end=RC::Unreal::FName(L"ReceiveEndPlay",RC::Unreal::FNAME_Find);
+        state->tick=RC::Unreal::FName(L"ReceiveTick",RC::Unreal::FNAME_Find);
+        const auto mode=host_mode();
+        state->tick_only=mode=="tick" && state->tick.GetComparisonIndex()!=0;
+        log("dispatch host="+std::string(state->tick_only?"tick":"any")+" (requested "+(mode.empty()?"default":mode)+")");
         auto shared=state;
         RC::Unreal::Hook::RegisterProcessEventPreCallback([shared](auto* a,auto* f,void* p){dispatch(shared,a,f,p);});
     }
