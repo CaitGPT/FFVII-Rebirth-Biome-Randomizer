@@ -64,7 +64,7 @@ class PersistentDispatch {
         bool tick_only{};
         Clock::time_point due_since{};
         unsigned long long fallbacks{};
-        bool fallback_logged{};
+        bool fallback_logged{},fallback_active{};
         bool exiting{};
         // The installed SDK spells FName as class; the historical headers
         // spell it struct, changing this getter's mangled return type.
@@ -120,13 +120,23 @@ class PersistentDispatch {
         }
         const auto now=Clock::now();
         if(now.time_since_epoch().count()<shared->next_at.load(std::memory_order_relaxed)) return;
-        if(shared->tick_only && !(called==shared->tick) && !(called==shared->camera)) {
-            if(shared->due_since==Clock::time_point{}) {shared->due_since=now;return;}
-            if(now-shared->due_since<fallback_after) return;
-            ++shared->fallbacks;
-            if(!shared->fallback_logged) {
-                shared->fallback_logged=true;
-                log("no ReceiveTick or BlueprintModifyCamera for 3 s; this tick runs in another event (logged once)");
+        if(shared->tick_only) {
+            const bool host=called==shared->tick || called==shared->camera;
+            if(host) shared->fallback_active=false;
+            else {
+                // Latched: once 3 s pass with no per-frame event (a loading screen, a menu, a bare Steam install),
+                // every due tick runs in the next event, every 100 ms as released, until one shows up again. So
+                // camp tables are still prepared under a loading screen.
+                if(!shared->fallback_active) {
+                    if(shared->due_since==Clock::time_point{}) {shared->due_since=now;return;}
+                    if(now-shared->due_since<fallback_after) return;
+                    shared->fallback_active=true;
+                    if(!shared->fallback_logged) {
+                        shared->fallback_logged=true;
+                        log("no ReceiveTick or BlueprintModifyCamera for 3 s; ticking in any event until one returns (logged once)");
+                    }
+                }
+                ++shared->fallbacks;
             }
         }
         shared->due_since={};
