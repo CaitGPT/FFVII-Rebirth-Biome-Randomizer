@@ -4,6 +4,9 @@ import hashlib
 import re
 import unittest
 from lupa.lua54 import LuaRuntime
+import sys
+sys.path.insert(0,str(Path(__file__).parent))
+from native_stubs import NATIVE_STUBS
 
 ROOT = Path(__file__).parents[1]
 SCRIPTS = ROOT / 'Scripts'
@@ -50,6 +53,7 @@ def lua_runtime(pools=POOLS):
         BiomeRandomizerRandomSeed=function() return '613' end
         logs={};function print(v) logs[#logs+1]=v end
         function FName(s) return {name=s} end''')
+    lua.execute(NATIVE_STUBS)
     for module in ('biome_json', 'lifecycle', 'state_store', 'squads'):
         lua.globals().source = (SCRIPTS / (module + '.lua')).read_text(encoding='utf-8')
         lua.globals().package.loaded[module] = lua.execute('return assert(load(source))()')
@@ -211,12 +215,12 @@ class Squads(unittest.TestCase):
     def test_reading_the_save_sets_the_gates_and_rerolls(self):
         lua = lua_runtime()
         lua.execute("""auto=Automatic.new({enabled=true,seed='613',squad_percent=100})
-            db={GetChapterProgress=function() return 13050 end,IsStoryFlag=function(_,n) return n.name=='stfComn_Release_ChapterSelect' end}
+            db=self_address({GetChapterProgress=function() return 13050 end,IsStoryFlag=function(_,n) return n.name=='stfComn_Release_ChapterSelect' end})
             auto.choice_of_for_tests('JunonArea_mob_01',3);auto.read_gates_for_tests(db)""")
         self.assertTrue(lua.eval('auto.gates.chapter_select'));self.assertEqual(lua.eval('auto.gates.chapter'), 13)
         self.assertIsNone(lua.eval("auto.chosen['JunonArea_mob_01']"), 'compositions not rerolled for the new save')
         self.assertTrue(any('"event":"squad_gates"' in line for line in lua.eval('logs').values()))
-        lua.execute("auto.read_gates_for_tests({GetChapterProgress=function() error('x') end,IsStoryFlag=function() return true end})")
+        lua.execute("auto.read_gates_for_tests(self_address({GetChapterProgress=function() error('x') end,IsStoryFlag=function() return true end}))")
         self.assertEqual(lua.eval('auto.gates.chapter'), 13, 'a failed read changed the gates')
 
 

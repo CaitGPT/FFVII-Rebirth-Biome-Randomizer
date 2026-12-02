@@ -54,17 +54,6 @@ class PersistentDispatch {
 #endif
         Clock::time_point refresh{};
         RC::Unreal::FName begin,end;
-        // Which game event our tick runs inside. "any" (the released behaviour) uses the first event
-        // after the period, wherever the game is; "tick" waits for a per-frame Blueprint event (an actor's
-        // ReceiveTick or the camera's BlueprintModifyCamera), where the game's own Blueprint logic runs.
-        // A game with neither (a bare Steam 1.005 has no Blueprint ReceiveTick) would never tick, so after
-        // fallback_after of a due tick with no such event, the next event of any kind runs it.
-        // Chosen by dispatch-host.txt in the mod folder.
-        RC::Unreal::FName tick,camera;
-        bool tick_only{};
-        Clock::time_point due_since{};
-        unsigned long long fallbacks{};
-        bool fallback_logged{},fallback_active{};
         bool exiting{};
         // The installed SDK spells FName as class; the historical headers
         // spell it struct, changing this getter's mangled return type.
@@ -72,7 +61,6 @@ class PersistentDispatch {
         NameGetter name{};
         DWORD (*window_thread)(){};
     };
-    static constexpr auto fallback_after=std::chrono::seconds(3);
     std::shared_ptr<State> state=std::make_shared<State>();
     static void log(std::string message) noexcept {
         if(message.size()>1024) message.resize(1024);
@@ -104,7 +92,7 @@ class PersistentDispatch {
         }
 #endif
         // Cheapest checks first: only the game thread goes past here, and only it touches dispatching,
-        // nested, exiting and the fallback fields, so they need no lock.
+        // nested and exiting, so they need no lock.
         const DWORD game=shared->thread.load(std::memory_order_relaxed);
         if(!game || GetCurrentThreadId()!=game) return;
         if(shared->dispatching) {++shared->nested;return;}
@@ -120,26 +108,6 @@ class PersistentDispatch {
         }
         const auto now=Clock::now();
         if(now.time_since_epoch().count()<shared->next_at.load(std::memory_order_relaxed)) return;
-        if(shared->tick_only) {
-            const bool host=called==shared->tick || called==shared->camera;
-            if(host) shared->fallback_active=false;
-            else {
-                // Latched: once 3 s pass with no per-frame event (a loading screen, a menu, a bare Steam install),
-                // every due tick runs in the next event, every 100 ms as released, until one shows up again. So
-                // camp tables are still prepared under a loading screen.
-                if(!shared->fallback_active) {
-                    if(shared->due_since==Clock::time_point{}) {shared->due_since=now;return;}
-                    if(now-shared->due_since<fallback_after) return;
-                    shared->fallback_active=true;
-                    if(!shared->fallback_logged) {
-                        shared->fallback_logged=true;
-                        log("no ReceiveTick or BlueprintModifyCamera for 3 s; ticking in any event until one returns (logged once)");
-                    }
-                }
-                ++shared->fallbacks;
-            }
-        }
-        shared->due_since={};
         std::unique_lock guard(shared->mutex,std::try_to_lock);
         if(!guard || !shared->alive || shared->fault || !shared->current) return;
         // Names only (copied now): the host object may not survive the tick, so nothing else of it is read later.
@@ -186,7 +154,7 @@ class PersistentDispatch {
                 if(shared->calls==1 || shared->calls%3000==0) {
                     const auto window=shared->calls==1?1ull:3000ull;
                     log("persistent calls="+std::to_string(shared->calls)+" avg_ms="+std::to_string(shared->total_ms/window)+
-                        " max_ms="+std::to_string(shared->max_ms)+(shared->tick_only?" host_fallbacks="+std::to_string(shared->fallbacks):""));
+                        " max_ms="+std::to_string(shared->max_ms));
                     shared->total_ms=0;shared->max_ms=0;
                 }
 #endif
@@ -205,11 +173,6 @@ public:
     static bool spawn_fill_off() noexcept {
         static const bool off=mod_file(L"spawn-fill.txt")=="off";
         return off;
-    }
-    // dispatch-host.txt beside dlls\: "tick" or "any". Missing or unreadable means "any".
-    static std::string host_mode() noexcept {
-        const auto value=mod_file(L"dispatch-host.txt");
-        return value=="tick" || value=="any" ? value : std::string{};
     }
     static std::string mod_file(const wchar_t* name) noexcept {
         try {
@@ -241,12 +204,7 @@ public:
         if(!state->name){state->fault=true;log("pinned name getter unavailable; stopped");return;}
         state->begin=RC::Unreal::FName(L"ReceiveBeginPlay",RC::Unreal::FNAME_Find);
         state->end=RC::Unreal::FName(L"ReceiveEndPlay",RC::Unreal::FNAME_Find);
-        state->tick=RC::Unreal::FName(L"ReceiveTick",RC::Unreal::FNAME_Find);
-        state->camera=RC::Unreal::FName(L"BlueprintModifyCamera",RC::Unreal::FNAME_Find);
-        const auto mode=host_mode();
-        state->tick_only=mode=="tick" && (state->tick.GetComparisonIndex()!=0 || state->camera.GetComparisonIndex()!=0);
-        log("dispatch host="+std::string(state->tick_only?"tick":"any")+" (requested "+(mode.empty()?"default":mode)+
-            ") spawn_fill="+(spawn_fill_off()?"off":"on"));
+        log(std::string("game queries native (no ProcessEvent); spawn_fill=")+(spawn_fill_off()?"off":"on"));
         auto shared=state;
         RC::Unreal::Hook::RegisterProcessEventPreCallback([shared](auto* a,auto* f,void* p){dispatch(shared,a,f,p);});
     }

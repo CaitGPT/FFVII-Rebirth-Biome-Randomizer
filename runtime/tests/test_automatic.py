@@ -3,6 +3,9 @@ from pathlib import Path
 import hashlib
 import unittest
 from lupa.lua54 import LuaRuntime
+import sys
+sys.path.insert(0,str(Path(__file__).parent))
+from native_stubs import NATIVE_STUBS
 
 ROOT=Path(__file__).parents[1]/'Scripts'
 
@@ -32,19 +35,21 @@ cloud=actor('Cloud','PC /Game/Level/Game/EndGame.EndGame:PersistentLevel.Cloud1'
 tifa=actor('Tifa','PC /Game/Level/Game/EndGame.EndGame:PersistentLevel.Tifa1')
 party_members={cloud,tifa};battle_active=false;pawn_gone=false;roster={};field_enemies={};logs={};native_writes={};disk=''
 choices={[0]={'o','o'},[1]={'o'}};loaded_assets={['/Game/DataObject/Field/1200-GRASA/EnemyTerritory.EnemyTerritory']=0};finds=0;scans=0;status_calls=0;battle_calls=0
-local battle=object({
+local battle=self_address(object({
  IsInBattle=function() battle_calls=battle_calls+1;return battle_active end,
  GetEnemyMembersRef=function(_,out) for i,a in ipairs(roster) do out[i]=a end end,
  GetActorName=function(_,a) return FName(a.name) end,
  GetCharaFromActorName=function(_,name) return field_enemies[name.name] end,
- GetCharaHP=function(_,a) return a.hp end})
+ GetCharaHP=function(_,a) return a.hp end}))
 -- The save's story flags, as EndDataBaseAPI:IsStoryFlag reads them.
 story_flags={};flag_reads=0
-local database=object({IsStoryFlag=function(_,name) flag_reads=flag_reads+1;return story_flags[name.name]==true end})
-local party=object({GetBattleMemberCount=function() return #party_members end,GetBattleMember=function(_,i) return party_members[i+1] end})
-local viewport=object({World=object({GetAddress=function() return 77 end})});local engine=object({GameViewport=viewport})
+local database=self_address(object({IsStoryFlag=function(_,name) flag_reads=flag_reads+1;return story_flags[name.name]==true end}))
+local party=self_address(object({GetBattleMemberCount=function() return #party_members end,GetBattleMember=function(_,i) return party_members[i+1] end}))
+local viewport=object({World=object({GetAddress=function() return 77 end})});local engine=self_address(object({GameViewport=viewport}))
 -- As in the game: no player pawn for the whole of a battle.
 local statics=object({GetPlayerPawn=function() if battle_active or pawn_gone then return nil end;return cloud end})
+-- The native pawn read: the player's character, while there is one.
+function BiomeRandomizerPlayerPawn() local p=statics:GetPlayerPawn();return p and p:GetAddress() or nil end
 found_paths={}
 function StaticFindObject(path)
     finds=finds+1;found_paths[path]=(found_paths[path] or 0)+1
@@ -122,7 +127,7 @@ class Adapter(unittest.TestCase):
         lua.execute('package.loaded.world_pools='+POOLS)
         lua.globals().source=(ROOT/'automatic.lua').read_text(encoding='utf-8')
         lua.globals().Automatic=lua.execute('return assert(load(source))()')
-        lua.execute(SETUP+body)
+        lua.execute(NATIVE_STUBS+SETUP+body)
 
     def test_compositions_are_written_when_the_level_appears(self):
         self.run_case('''

@@ -23,6 +23,7 @@
 #include "persistent_dispatch.hpp"
 #include "spawn_points.hpp"
 #include "resident_templates.hpp"
+#include "native_calls.hpp"
 #include <Unreal/UObjectGlobals.hpp>
 #include <unordered_map>
 #include <memory>
@@ -542,12 +543,88 @@ int spawn_stats(const RC::LuaMadeSimple::Lua& lua) {
         ",\"walk_ms_total\":"+std::to_string(spawn_walk_ms_total)+"}");
     return 1;
 }
+// Game queries without ProcessEvent (native_calls.hpp). Game thread only; nil means unknown, as a failed call was.
+// Arguments are object addresses (object:GetAddress()) and then at most one string; LuaMadeSimple's getters take
+// each argument from the bottom of the stack, so they're type-checked first, then read in order.
+struct Arguments {
+    std::array<RC::Unreal::UObject*,3> objects{};std::string text;bool ok{};
+    Arguments(const RC::LuaMadeSimple::Lua& lua,int count,bool with_text) {
+        for(int i=1;i<=count;++i) if(!lua.is_integer(i)) return;
+        if(with_text && !lua.is_string(count+1)) return;
+        for(int i=0;i<count;++i) {
+            const auto address=static_cast<std::uintptr_t>(lua.get_integer(1));
+            if(address<=0x10000) return;
+            objects[static_cast<std::size_t>(i)]=reinterpret_cast<RC::Unreal::UObject*>(address);
+        }
+        if(with_text) {text=std::string(lua.get_string(1));if(text.size()>4096) return;}
+        const auto thread=window_thread();
+        ok=thread!=0 && thread==GetCurrentThreadId();
+    }
+};
+// Which of the three APIs resolved to native functions of the expected shape.
+int native_ready(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,3,false);
+    if(!args.ok) {lua.set_nil();return 1;}
+    const bool b=native_calls::battle_api(args.objects[0]).battle_ok,p=native_calls::party_api(args.objects[1]).party_ok,
+        d=native_calls::database_api(args.objects[2]).database_ok;
+    lua.set_string(std::string("{\"battle\":")+(b?"true":"false")+",\"party\":"+(p?"true":"false")+",\"database\":"+(d?"true":"false")+"}");
+    return 1;
+}
+// The player pawn's address once it is a playable character in the main level (checked once per pawn), or nil.
+int player_pawn(const RC::LuaMadeSimple::Lua& lua) {
+    static RC::Unreal::UObject* checked{};static bool accepted{};
+    const Arguments args(lua,1,false);
+    if(!args.ok) {lua.set_nil();return 1;}
+    auto* pawn=native_calls::player_pawn(args.objects[0]);
+    if(!pawn) {lua.set_nil();return 1;}
+    if(pawn!=checked) {checked=pawn;accepted=native_calls::playable(pawn);}
+    if(accepted) lua.set_integer(static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(pawn)));
+    else lua.set_nil();
+    return 1;
+}
+int in_battle(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,1,false);bool value{};
+    if(args.ok && native_calls::in_battle(args.objects[0],value)) lua.set_bool(value);else lua.set_nil();
+    return 1;
+}
+int party_alive(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,2,false);
+    const int alive=args.ok?native_calls::party_alive(args.objects[0],args.objects[1]):-1;
+    if(alive>=0) lua.set_integer(alive);else lua.set_nil();
+    return 1;
+}
+int enemy_names(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,1,false);std::string names;
+    if(args.ok && native_calls::enemy_names(args.objects[0],names)) lua.set_string(names);else lua.set_nil();
+    return 1;
+}
+// Arguments: battle API, actor names joined by ";". True when any of them is still standing.
+int any_standing(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,1,true);
+    if(!args.ok) {lua.set_nil();return 1;}
+    std::vector<std::string> names;std::string part;
+    for(char c:args.text) {if(c==';'){if(!part.empty()) names.push_back(part);part.clear();} else part.push_back(c);}
+    if(!part.empty()) names.push_back(part);
+    bool standing{};
+    if(native_calls::any_standing(args.objects[0],names,standing)) lua.set_bool(standing);else lua.set_nil();
+    return 1;
+}
+int chapter_progress(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,1,false);std::int32_t progress{};
+    if(args.ok && native_calls::chapter_progress(args.objects[0],progress)) lua.set_integer(progress);else lua.set_nil();
+    return 1;
+}
+int story_flag(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,1,true);bool value{};
+    if(args.ok && args.text.size()<=128 && native_calls::story_flag(args.objects[0],args.text,value)) lua.set_bool(value);else lua.set_nil();
+    return 1;
+}
 // Milliseconds from a steady high-resolution clock, for timing the parts of a tick.
 int clock_ms(const RC::LuaMadeSimple::Lua& lua) {lua.set_number(clock_now_ms());return 1;}
 class Runtime : public RC::CppUserModBase {
     PersistentDispatch dispatch{window_thread};
 public:
-    Runtime() { ModName=STR("BiomeRandomizerRuntime");ModVersion=STR("1.1.0");ModAuthors=STR("Cait GPT (built by AI)");ModDescription=STR("Guarded seeded existing-camp respawn selector"); }
+    Runtime() { ModName=STR("BiomeRandomizerRuntime");ModVersion=STR("1.1.1");ModAuthors=STR("Cait GPT (built by AI)");ModDescription=STR("Guarded seeded existing-camp respawn selector"); }
     void on_unreal_init() override { dispatch.install(); }
     void on_update() override { dispatch.activate(); }
     void on_lua_stop(RC::StringViewType name,RC::LuaMadeSimple::Lua&,RC::LuaMadeSimple::Lua&,
@@ -572,6 +649,14 @@ public:
             state.register_function("BiomeRandomizerWriteStateAsync",write_state_async);
             state.register_function("BiomeRandomizerStateWriteFailed",state_write_failed_status);
             state.register_function("BiomeRandomizerIsGameThread",is_game_thread);
+            state.register_function("BiomeRandomizerNativeReady",native_ready);
+            state.register_function("BiomeRandomizerPlayerPawn",player_pawn);
+            state.register_function("BiomeRandomizerInBattle",in_battle);
+            state.register_function("BiomeRandomizerPartyAlive",party_alive);
+            state.register_function("BiomeRandomizerEnemyNames",enemy_names);
+            state.register_function("BiomeRandomizerAnyStanding",any_standing);
+            state.register_function("BiomeRandomizerChapterProgress",chapter_progress);
+            state.register_function("BiomeRandomizerStoryFlag",story_flag);
         };
         add(lua);add(main);add(async);for(auto* state:hooks) add(*state);
         dispatch.prepare(main);
