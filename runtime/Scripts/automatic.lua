@@ -98,6 +98,18 @@ function M.new(config)
     -- Every game query below is made natively (BiomeRandomizerPlayerPawn, BiomeRandomizerInBattle, ...), not as a
     -- UFunction call: a UFunction call is a ProcessEvent, and UE4SS runs every mod's queued game-thread work inside
     -- each one, so a query here used to run all of that inside whatever game event the tick happened in.
+    -- Test switch (verify-native.txt = on): once per query and kind of result, the same query is also made through a
+    -- UFunction call (ProcessEvent), and a native_check line says whether they agree, so a native call that returns
+    -- plausible but wrong values shows up. Off in a release: no file, no extra calls.
+    local verify_on=type(BiomeRandomizerVerifyNative)=='function' and BiomeRandomizerVerifyNative()==true
+    local verified={}
+    local function verify(query,kind,native,through_ufunction)
+        if not verify_on or verified[query..':'..kind] then return end
+        verified[query..':'..kind]=true
+        local ok,value=pcall(through_ufunction)
+        local a=tostring(native);local b=ok and tostring(value) or ('error: '..tostring(value))
+        emit('native_check',{query=query,kind=kind,native=a,ufunction=b,match=ok and a==b})
+    end
     -- The player pawn's address once it is a playable character in the main game level, or nil.
     local function pawn()
         local engine=self.engine
@@ -107,6 +119,9 @@ function M.new(config)
         end
         local address=BiomeRandomizerPlayerPawn(engine:GetAddress())
         if not address then return nil end
+        verify('pawn','present',address,function()
+            local actor=resolve('/Script/Engine.Default__GameplayStatics'):GetPlayerPawn(engine.GameViewport,0)
+            return actor and actor:GetAddress() end)
         if address==self.pawn_address then return address end
         self.pawn_address=address
         self.flags_due=os.clock() -- a new pawn: a load, so maybe another save's records
@@ -353,12 +368,34 @@ function M.new(config)
         end
     end
     local function party_alive(battle,party)
-        return BiomeRandomizerPartyAlive(battle:GetAddress(),party:GetAddress())
+        local alive=BiomeRandomizerPartyAlive(battle:GetAddress(),party:GetAddress())
+        verify('party_alive','battle',alive,function()
+            local count=party:GetBattleMemberCount();local n=0
+            for index=0,count-1 do if (battle:GetCharaHP(party:GetBattleMember(index)) or 0)>0 then n=n+1 end end
+            return n end)
+        if verify_on and not verified['chara_hp:battle'] then
+            local ok,member=pcall(function() return party:GetBattleMember(0) end)
+            if ok and valid(member) then
+                verify('chara_hp','battle',BiomeRandomizerCharaHP(battle:GetAddress(),member:GetAddress()),
+                    function() return battle:GetCharaHP(member) end)
+            end
+        end
+        return alive
     end
     -- The battle's own roster names each enemy's territory: mobgrasa_Mu_000@Grassland_mob_05.
     local function note_camps(battle)
         local names=BiomeRandomizerEnemyNames(battle:GetAddress())
         if not names then return end
+        verify('enemy_names',names=='' and 'none' or 'some',names,function()
+            local out,list={},{};battle:GetEnemyMembersRef(out)
+            for _,entry in ipairs(out) do
+                local actor=unwrap(entry)
+                if valid(actor) then
+                    local name=text(battle:GetActorName(actor))
+                    if name~='' and name~='None' then list[#list+1]=name end
+                end
+            end
+            return table.concat(list,';') end)
         for name in names:gmatch('[^;]+') do
             do
                 local camp=name:match('@(.+)$')
@@ -410,6 +447,8 @@ function M.new(config)
     local function read_gates(db)
         local progress=BiomeRandomizerChapterProgress(db:GetAddress())
         local released=BiomeRandomizerStoryFlag(db:GetAddress(),chapter_select_flag)
+        verify('chapter_progress','value',progress,function() return db:GetChapterProgress() end)
+        verify('story_flag',tostring(released),released,function() return db:IsStoryFlag(FName(chapter_select_flag)) end)
         if type(progress)~='number' or type(released)~='boolean' then return end
         local gates={chapter_select=released,chapter=progress//1000}
         if gates.chapter_select~=self.gates.chapter_select or gates.chapter~=self.gates.chapter then
@@ -431,6 +470,12 @@ function M.new(config)
         for territory,pending in pairs(self.pending_unlocks) do
             local names={};for name in pairs(pending.names) do names[#names+1]=name end
             local standing=BiomeRandomizerAnyStanding(battle:GetAddress(),table.concat(names,';'))
+            verify('any_standing',tostring(standing),standing,function()
+                for name in pairs(pending.names) do
+                    local actor=battle:GetCharaFromActorName(FName(name),true)
+                    if valid(actor) and (battle:GetCharaHP(actor) or 0)>0 then return true end
+                end
+                return false end)
             if standing==nil then return end -- unknown this time; asked again next tick
             if not standing then
                 self.pending_unlocks[territory]=nil
@@ -480,6 +525,7 @@ function M.new(config)
             if not valid(battle) or not valid(party) or not valid(db) then return end
             if not native_ready(battle,party,db) then return end
             local in_battle=BiomeRandomizerInBattle(battle:GetAddress())
+            verify('in_battle',tostring(in_battle),in_battle,function() return battle:IsInBattle() end)
             lap('battle_state')
             if type(in_battle)~='boolean' then return end
             if not actor and not in_battle then

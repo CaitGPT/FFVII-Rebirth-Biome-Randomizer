@@ -188,6 +188,11 @@ inline bool chara_hp(Api& api,UObject* battle,UObject* actor,std::int32_t& hp) {
     if(!buffer.put(api.hp,0,actor) || !invoke(api.hp,battle,buffer.data())) return false;
     return buffer.take(api.hp,1,hp);
 }
+// One character's HP (for the verify-native test check), false when unknown.
+inline bool chara_hp_of(UObject* battle,UObject* actor,std::int32_t& hp) {
+    auto& api=battle_api(battle);if(!api.battle_ok || !actor) return false;
+    return chara_hp(api,battle,actor,hp);
+}
 // The party members alive in battle, or -1.
 inline int party_alive(UObject* battle,UObject* party) {
     auto& b=battle_api(battle);auto& p=party_api(party);

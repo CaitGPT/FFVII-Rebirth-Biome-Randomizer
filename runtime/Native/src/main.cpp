@@ -609,6 +609,17 @@ int any_standing(const RC::LuaMadeSimple::Lua& lua) {
     if(native_calls::any_standing(args.objects[0],names,standing)) lua.set_bool(standing);else lua.set_nil();
     return 1;
 }
+int chara_hp(const RC::LuaMadeSimple::Lua& lua) {
+    const Arguments args(lua,2,false);std::int32_t hp{};
+    if(args.ok && native_calls::chara_hp_of(args.objects[0],args.objects[1],hp)) lua.set_integer(hp);else lua.set_nil();
+    return 1;
+}
+// Test switch: verify-native.txt beside dlls\ containing "on" makes the Lua side compare each native query once
+// with the same query through a UFunction call. Off (no file) in a release.
+int verify_native(const RC::LuaMadeSimple::Lua& lua) {
+    static const bool on=PersistentDispatch::mod_file(L"verify-native.txt")=="on";
+    lua.set_bool(on);return 1;
+}
 int chapter_progress(const RC::LuaMadeSimple::Lua& lua) {
     const Arguments args(lua,1,false);std::int32_t progress{};
     if(args.ok && native_calls::chapter_progress(args.objects[0],progress)) lua.set_integer(progress);else lua.set_nil();
@@ -656,6 +667,8 @@ public:
             state.register_function("BiomeRandomizerEnemyNames",enemy_names);
             state.register_function("BiomeRandomizerAnyStanding",any_standing);
             state.register_function("BiomeRandomizerChapterProgress",chapter_progress);
+            state.register_function("BiomeRandomizerCharaHP",chara_hp);
+            state.register_function("BiomeRandomizerVerifyNative",verify_native);
             state.register_function("BiomeRandomizerStoryFlag",story_flag);
         };
         add(lua);add(main);add(async);for(auto* state:hooks) add(*state);

@@ -43,7 +43,8 @@ local battle=self_address(object({
  GetCharaHP=function(_,a) return a.hp end}))
 -- The save's story flags, as EndDataBaseAPI:IsStoryFlag reads them.
 story_flags={};flag_reads=0
-local database=self_address(object({IsStoryFlag=function(_,name) flag_reads=flag_reads+1;return story_flags[name.name]==true end}))
+local database=self_address(object({IsStoryFlag=function(_,name) flag_reads=flag_reads+1;return story_flags[name.name]==true end,
+    GetChapterProgress=function() return 12010 end}))
 local party=self_address(object({GetBattleMemberCount=function() return #party_members end,GetBattleMember=function(_,i) return party_members[i+1] end}))
 local viewport=object({World=object({GetAddress=function() return 77 end})});local engine=self_address(object({GameViewport=viewport}))
 -- As in the game: no player pawn for the whole of a battle.
@@ -115,7 +116,7 @@ end
 '''
 
 class Adapter(unittest.TestCase):
-    def run_case(self,body):
+    def run_case(self,body,before=''):
         lua=LuaRuntime()
         lua.globals().python_hash=lambda value:hashlib.sha256(value.encode()).hexdigest()
         lua.execute('BiomeRandomizerSHA256=function(s) return python_hash(s) end')
@@ -127,7 +128,31 @@ class Adapter(unittest.TestCase):
         lua.execute('package.loaded.world_pools='+POOLS)
         lua.globals().source=(ROOT/'automatic.lua').read_text(encoding='utf-8')
         lua.globals().Automatic=lua.execute('return assert(load(source))()')
-        lua.execute(NATIVE_STUBS+SETUP+body)
+        lua.execute(NATIVE_STUBS+before+SETUP+body)
+
+    def test_verify_native_compares_each_query_once_and_they_agree(self):
+        self.run_case('''
+            fight({'mobgrasa_Mu_000@Grassland_mob_05'})
+            checks={}
+            for _,line in ipairs(logs) do
+                if tostring(line):find('"native_check"',1,true) then
+                    local event=json.decode(tostring(line):match('{.*}'))
+                    assert(event.match==true,'native and UFunction disagree: '..tostring(line))
+                    local key=event.query..':'..event.kind
+                    assert(not checks[key],'checked twice: '..key);checks[key]=true
+                end
+            end
+            for _,key in ipairs({'pawn:present','in_battle:false','in_battle:true','party_alive:battle','chara_hp:battle',
+                                 'enemy_names:some','chapter_progress:value','story_flag:false'}) do
+                assert(checks[key],'not checked: '..key)
+            end
+        ''',before='function BiomeRandomizerVerifyNative() return true end;')
+
+    def test_without_the_switch_nothing_is_checked(self):
+        self.run_case('''
+            fight({'mobgrasa_Mu_000@Grassland_mob_05'})
+            for _,line in ipairs(logs) do assert(not tostring(line):find('native_check',1,true),'checked with the switch off') end
+        ''')
 
     def test_compositions_are_written_when_the_level_appears(self):
         self.run_case('''

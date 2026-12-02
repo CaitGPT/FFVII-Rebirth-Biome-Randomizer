@@ -27,5 +27,7 @@ function BiomeRandomizerAnyStanding(b,text) return call(function()
     return false end) end
 function BiomeRandomizerChapterProgress(d) return call(function() return d:GetChapterProgress() end) end
 function BiomeRandomizerStoryFlag(d,flag) return call(function() return d:IsStoryFlag(FName(flag)) end) end
+function BiomeRandomizerCharaHP(b,address) return call(function()
+    for _,m in ipairs(party_members or {}) do if m:GetAddress()==address then return b:GetCharaHP(m) end end end) end
 function self_address(o) o.GetAddress=function(self) return self end;return o end
 '''
