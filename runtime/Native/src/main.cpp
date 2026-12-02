@@ -630,6 +630,11 @@ int story_flag(const RC::LuaMadeSimple::Lua& lua) {
     if(args.ok && args.text.size()<=128 && native_calls::story_flag(args.objects[0],args.text,value)) lua.set_bool(value);else lua.set_nil();
     return 1;
 }
+// The Lua side's next step is due in this many ms: the dispatcher waits that long (100-1000) before the next call.
+int next_tick_in(const RC::LuaMadeSimple::Lua& lua) {
+    if(lua.is_integer(1)) PersistentDispatch::next_tick_ms().store(static_cast<int>(lua.get_integer(1)),std::memory_order_relaxed);
+    return 0;
+}
 // Milliseconds from a steady high-resolution clock, for timing the parts of a tick.
 int clock_ms(const RC::LuaMadeSimple::Lua& lua) {lua.set_number(clock_now_ms());return 1;}
 class Runtime : public RC::CppUserModBase {
@@ -650,6 +655,7 @@ public:
             state.register_function("BiomeRandomizerSpawnPoll",spawn_poll);
             state.register_function("BiomeRandomizerSpawnStats",spawn_stats);
             state.register_function("BiomeRandomizerClockMs",clock_ms);
+            state.register_function("BiomeRandomizerNextTickIn",next_tick_in);
             state.register_function("BiomeRandomizerTableStatus",table_status);
             state.register_function("BiomeRandomizerSetNext",set_next);
             state.register_function("BiomeRandomizerSetMany",set_many);

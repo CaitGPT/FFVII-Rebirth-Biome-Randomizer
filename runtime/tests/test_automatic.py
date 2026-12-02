@@ -437,4 +437,27 @@ class Adapter(unittest.TestCase):
             assert(battle_calls==0 and not early.fault)
         ''')
 
+    def test_the_dispatcher_is_told_when_the_next_step_is_due(self):
+        # The DLL waits this long before calling in again, so no call is made only to find nothing due.
+        self.run_case('''
+            auto:step();assert(auto:due_in_ms()==250,'field: '..auto:due_in_ms())
+            battle_active=true;roster={enemy('mobgrasa_Mu_000@Grassland_mob_05')};auto:step()
+            assert(auto:due_in_ms()==500,'battle: '..auto:due_in_ms());battle_active=false;auto:step()
+            pawn_gone=true
+            local early=Automatic.new({enabled=true,seed='613',squad_percent=0});early:step()
+            assert(early:due_in_ms()==1000,'before the first player: '..early:due_in_ms())
+            local off=Automatic.new({enabled=false,seed='613'});off:step();assert(off:due_in_ms()==1000)
+        ''')
+
+    def test_the_game_apis_and_world_are_checked_once_a_second_not_every_step(self):
+        self.run_case('''
+            local t=100000;os.clock=function() return t end
+            local api=StaticFindObject('/Script/EndGame.Default__EndBattleAPI');local checks=0
+            api.IsValid=function() checks=checks+1;return true end
+            auto:step();checks=0
+            for i=1,8 do t=t+0.25;auto:step() end -- two seconds of field steps
+            assert(checks>=1 and checks<=3,'battle API checked '..checks..' times in 8 steps')
+            assert(not auto.fault,auto.fault)
+        ''')
+
 if __name__=='__main__':unittest.main()

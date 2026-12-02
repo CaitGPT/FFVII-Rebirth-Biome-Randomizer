@@ -27,6 +27,11 @@ local repeat_tries=8
 local lookup_tries=4
 -- A step slower than this reports which of its parts took the time, at most once every slow_report_seconds.
 local slow_step_ms,slow_report_seconds=100,1
+-- The game APIs (class defaults that last the whole process) and the world are checked again at most this often,
+-- not on every step: each check is a call into the game.
+local recheck_seconds=1
+-- Every this many working steps, one step_cost line gives each part's average, so a report shows the tick's cost.
+local cost_report_steps=600
 local function valid(object)
     local ok,result=pcall(function() return object and object:IsValid() end)
     return ok and result==true
@@ -63,7 +68,7 @@ function M.new(config)
     local self={fault=nil,store=nil,apis={},next_step=0,pawnless=0,pawn_seen=false,fight=nil,loaded={},current={},
         camp_table={},camp_info={},assignment_of={},pending_unlocks={},tokens={},poll_at=0,chosen={},
         pending_tables={},found={},sections={},slow_reported_at=nil,slow_unreported=0,
-        gates={chapter_select=false,chapter=0},active_units={}}
+        gates={chapter_select=false,chapter=0},active_units={},api_until={},now=0,cost={},cost_steps=0}
     local squad_percent=default_squad_percent
     if type(config.squad_percent)=='number' and config.squad_percent>=0 and config.squad_percent<=100 then
         squad_percent=config.squad_percent -- for testing; not in the shipped config
@@ -90,9 +95,12 @@ function M.new(config)
     end
     local function api(name)
         local object=self.apis[name]
-        if valid(object) then return object end
-        object=resolve('/Script/EndGame.Default__'..name) or resolve('/Script/EndDataBase.Default__'..name)
-        self.apis[name]=object
+        if object and self.now<(self.api_until[name] or 0) then return object end
+        if not valid(object) then
+            object=resolve('/Script/EndGame.Default__'..name) or resolve('/Script/EndDataBase.Default__'..name)
+            self.apis[name]=object
+        end
+        if object then self.api_until[name]=self.now+recheck_seconds end
         return object
     end
     -- Every game query below is made natively (BiomeRandomizerPlayerPawn, BiomeRandomizerInBattle, ...), not as a
@@ -124,6 +132,7 @@ function M.new(config)
             return actor and actor:GetAddress() end)
         if address==self.pawn_address then return address end
         self.pawn_address=address
+        self.world=nil -- a new pawn: maybe a new world
         self.flags_due=os.clock() -- a new pawn: a load, so maybe another save's records
         return address
     end
@@ -335,9 +344,13 @@ function M.new(config)
     local function poll_spawn_actors(now)
         if now<self.poll_at then return end
         self.poll_at=now+poll_seconds
-        local engine=self.engine;if not valid(engine) then return end
-        local viewport=engine.GameViewport;if not valid(viewport) then return end
-        local world=viewport.World;if not valid(world) then return end
+        local world=self.world
+        if not (world and now<(self.world_until or 0) and valid(world)) then
+            local engine=self.engine;if not valid(engine) then return end
+            local viewport=engine.GameViewport;if not valid(viewport) then return end
+            world=viewport.World;if not valid(world) then self.world=nil;return end
+            self.world=world;self.world_until=now+recheck_seconds
+        end
         local result=json.decode(BiomeRandomizerSpawnPoll(world:GetAddress()))
         lap('spawn_poll')
         if result.gone>0 then
@@ -458,7 +471,7 @@ function M.new(config)
     end
     function check_flags()
         local db=api('EndDataBaseAPI')
-        if not valid(db) then return end
+        if not db then return end
         read_gates(db)
         for territory,info in pairs(self.assignment_of) do
             if info.flag and not self.store.unlocked_set[info.name] then
@@ -499,9 +512,21 @@ function M.new(config)
             pending_tables=(function() local n=0;for _ in pairs(self.pending_tables) do n=n+1 end;return n end)()})
         self.slow_reported_at=now;self.slow_unreported=0
     end
+    -- Each part's average over the last cost_report_steps working steps, in microseconds.
+    local function report_cost(total)
+        self.cost_steps=self.cost_steps+1
+        self.cost.total=(self.cost.total or 0)+total
+        for part,ms in pairs(self.sections) do self.cost[part]=(self.cost[part] or 0)+ms end
+        if self.cost_steps<cost_report_steps then return end
+        local parts={}
+        for part,ms in pairs(self.cost) do parts[part]=math.floor(ms*1000/self.cost_steps+0.5) end
+        emit('step_cost',{steps=self.cost_steps,avg_us=parts})
+        self.cost={};self.cost_steps=0
+    end
     function self:step()
         if self.fault or config.enabled~=true then return end
         local now=os.clock()
+        self.now=now
         if now<self.next_step then return end
         self.next_step=now+idle_seconds
         local started=clock and clock() or 0
@@ -522,7 +547,7 @@ function M.new(config)
             -- Past this point, with no pawn, the game may be loading or shutting down. Leave it alone.
             if not actor and self.pawnless>=load_ticks then return end
             local battle,party,db=api('EndBattleAPI'),api('EndPartyAPI'),api('EndDataBaseAPI')
-            if not valid(battle) or not valid(party) or not valid(db) then return end
+            if not battle or not party or not db then return end
             if not native_ready(battle,party,db) then return end
             local in_battle=BiomeRandomizerInBattle(battle:GetAddress())
             verify('in_battle',tostring(in_battle),in_battle,function() return battle:IsInBattle() end)
@@ -549,7 +574,12 @@ function M.new(config)
             if next(self.pending_unlocks) then check_unlocks(battle,now);lap('unlocks') end
         end)
         if not ok then fail(error_value) end
-        if clock then report_slow(clock()-started,now) end
+        if clock then local total=clock()-started;report_slow(total,now);report_cost(total) end
+    end
+    -- Milliseconds until the next step is due, for the dispatcher (it waits at least 100 ms, at most 1000).
+    function self:due_in_ms()
+        if self.fault or config.enabled~=true then return 1000 end
+        return math.max(0,math.floor((self.next_step-self.now)*1000))
     end
     -- For the offline fixtures only: the composition a camp gets at a counter value.
     function self.choice_of_for_tests(camp,cycle) initialize();return choice_of(camp,cycle) end

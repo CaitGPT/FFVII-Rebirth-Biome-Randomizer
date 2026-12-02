@@ -12,7 +12,10 @@ class DispatchEntry(unittest.TestCase):
             package.loaded.config={enabled=true,seed='13'}
             package.loaded.automatic={new=function(config) return {
                 step=function() ticks=ticks+1 end,
+                due_in_ms=function() return 250 end,
             } end}
+            told={}
+            function BiomeRandomizerNextTickIn(ms) told[#told+1]=ms end
             function LoopAsync() error('async work forbidden') end
             function ExecuteInGameThread() error('transient coroutine forbidden') end
             function RegisterHook() error('cross-thread Lua hook forbidden') end
@@ -21,6 +24,7 @@ class DispatchEntry(unittest.TestCase):
         lua.execute('''
             for i=1,10000 do BiomeRandomizerTick();if i%100==0 then collectgarbage('collect') end end
             assert(ticks==10000)
+            assert(#told==10000 and told[1]==250,'the DLL was not told when the next step is due')
         ''')
 
     def test_missing_native_module_stays_inactive_and_says_so(self):

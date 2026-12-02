@@ -8,4 +8,8 @@ end
 local automatic=require('automatic').new(config)
 -- The paired DLL owns synchronous dispatch on the verified game thread.
 -- No LoopAsync, ExecuteInGameThread or Lua RegisterHook coroutines.
-function BiomeRandomizerTick() automatic:step() end
+-- After each step the DLL is told when the next one is due, so it doesn't call in only to find nothing due.
+function BiomeRandomizerTick()
+    automatic:step()
+    if BiomeRandomizerNextTickIn then BiomeRandomizerNextTickIn(automatic:due_in_ms()) end
+end

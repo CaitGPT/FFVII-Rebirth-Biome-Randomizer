@@ -5,6 +5,7 @@
 #include <Unreal/Common.hpp>
 #include <DynamicOutput/Output.hpp>
 #include <Windows.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -120,6 +121,7 @@ class PersistentDispatch {
             {
                 const auto started=Clock::now();
                 shared->nested=0;
+                next_tick_ms().store(100,std::memory_order_relaxed);
                 lua->call_function("BiomeRandomizerTick",0,0);
                 const auto elapsed=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
                 // Every build: a tick over 100 ms is logged at once (at most one line a second), so a report
@@ -150,15 +152,18 @@ class PersistentDispatch {
                     shared->total_ms=0;shared->max_ms=0;shared->over5=shared->over16=shared->gaps50=shared->gaps100=shared->gaps250=0;shared->max_gap=0;
                 }
 #else
-                // One line every five minutes, so a bug report shows the cost.
-                if(shared->calls==1 || shared->calls%3000==0) {
-                    const auto window=shared->calls==1?1ull:3000ull;
+                // One line every 600 calls (about 2.5 minutes in the field), so a report or a short test shows the cost.
+                if(shared->calls==1 || shared->calls%600==0) {
+                    const auto window=shared->calls==1?1ull:600ull;
                     log("persistent calls="+std::to_string(shared->calls)+" avg_ms="+std::to_string(shared->total_ms/window)+
                         " max_ms="+std::to_string(shared->max_ms));
                     shared->total_ms=0;shared->max_ms=0;
                 }
 #endif
-                shared->next_at.store((Clock::now()+std::chrono::milliseconds(100)).time_since_epoch().count(),std::memory_order_relaxed);
+                // The Lua side says when its next step is due (BiomeRandomizerNextTickIn), so no call is made
+                // only to find nothing due: about 4 a second in the field, 2 in battle, 1 at the title.
+                const int wait=std::clamp(next_tick_ms().load(std::memory_order_relaxed),100,1000);
+                shared->next_at.store((Clock::now()+std::chrono::milliseconds(wait)).time_since_epoch().count(),std::memory_order_relaxed);
             }
         } catch(const std::exception& error) {
             shared->fault=true;
@@ -169,6 +174,8 @@ class PersistentDispatch {
         shared->dispatching=false;
     }
 public:
+    // How long until the Lua side's next step is due, in ms; set during each tick (default 100, kept to 100-1000).
+    static std::atomic<int>& next_tick_ms() noexcept {static std::atomic<int> value{100};return value;}
     // spawn-fill.txt beside dlls\ containing "off": a test switch that leaves every camp to the game (read once).
     static bool spawn_fill_off() noexcept {
         static const bool off=mod_file(L"spawn-fill.txt")=="off";
