@@ -460,4 +460,21 @@ class Adapter(unittest.TestCase):
             assert(not auto.fault,auto.fault)
         ''')
 
+    def test_the_engine_is_found_once_and_checked_at_most_once_a_second(self):
+        # Each step reads the pawn natively from the kept engine address; the engine itself is only re-checked.
+        self.run_case('''
+            local t=100000;os.clock=function() return t end
+            local engine=FindFirstOf('GameEngine');local checks,searches=0,0
+            engine.IsValid=function() checks=checks+1;return true end
+            local find=FindFirstOf;FindFirstOf=function(c) searches=searches+1;return find(c) end
+            auto:step();checks=0
+            local pawn_reads=0;local read=BiomeRandomizerPlayerPawn
+            BiomeRandomizerPlayerPawn=function(address) pawn_reads=pawn_reads+1;assert(address==engine,'engine address');return read(address) end
+            for i=1,8 do t=t+0.25;auto:step() end -- two seconds of field steps
+            assert(pawn_reads==8,'pawn read '..pawn_reads..' times in 8 steps')
+            assert(checks>=1 and checks<=4,'engine checked '..checks..' times in 8 steps')
+            assert(searches==0,'engine searched for '..searches..' times')
+            assert(not auto.fault,auto.fault)
+        ''')
+
 if __name__=='__main__':unittest.main()

@@ -498,7 +498,8 @@ int spawn_poll(const RC::LuaMadeSimple::Lua& lua) {
         ++spawn_polls;
         auto* world=reinterpret_cast<RC::Unreal::UObject*>(static_cast<std::uintptr_t>(lua.get_integer(1)));
         if(!world) throw std::runtime_error("no_world");
-        auto* levels=static_cast<RawPointers*>(world->GetValuePtrByPropertyName(STR("Levels")));
+        static native_calls::Field levels_field{L"Levels"}; // by offset: this runs every 0.25 s
+        auto* levels=static_cast<RawPointers*>(native_calls::field_ptr(world,levels_field));
         if(!sane(levels,4096)) throw std::runtime_error("levels_unreadable");
         const std::vector<RC::Unreal::UObject*> now(levels->data,levels->data+levels->num);
         if(now!=known_levels) {

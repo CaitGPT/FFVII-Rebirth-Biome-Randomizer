@@ -271,25 +271,47 @@ inline bool story_flag(UObject* database,const std::string& flag,bool& value) {
     value=raw!=0;return true;
 }
 
+// A reflected property's place in objects of one class, found by name once per class and then read by offset.
+// Finding it by name each time made an FName from the text (the game's name table, behind its lock) and walked the
+// class chain: six of those on every step were most of the "pawn" part (1.0-1.6 ms a step in the 2026-12-02 runs).
+struct Field {
+    const wchar_t* name;
+    UClass* type{};
+    std::int32_t offset{-1};
+};
+inline void* field_ptr(UObject* object,Field& field) {
+    if(!object) return nullptr;
+    auto* type=object->GetClassPrivate();
+    if(!type) return nullptr;
+    if(type!=field.type) {
+        field.type=type;field.offset=-1;
+        if(auto* property=object->GetPropertyByNameInChain(field.name)) field.offset=property->GetOffset_Internal();
+    }
+    if(field.offset<0) return nullptr;
+    return reinterpret_cast<std::uint8_t*>(object)+field.offset;
+}
+
 // The player pawn: GameEngine.GameViewport.World.OwningGameInstance.LocalPlayers[0].PlayerController.Pawn, all
 // reflected properties, read without a call. nullptr when any link is missing.
-inline UObject* object_at(UObject* object,const wchar_t* property) {
+inline UObject* object_at(UObject* object,Field& field) {
     if(!object || object->IsUnreachable()) return nullptr;
-    auto** slot=static_cast<UObject**>(object->GetValuePtrByPropertyNameInChain(property));
+    auto** slot=static_cast<UObject**>(field_ptr(object,field));
     if(!slot) return nullptr;
     UObject* value=*slot;
     return value && !value->IsUnreachable() ? value : nullptr;
 }
 inline UObject* player_pawn(UObject* engine) {
-    auto* viewport=object_at(engine,L"GameViewport");
-    auto* world=object_at(viewport,L"World");
-    auto* instance=object_at(world,L"OwningGameInstance");
+    static Field viewport_field{L"GameViewport"},world_field{L"World"},instance_field{L"OwningGameInstance"},
+        players_field{L"LocalPlayers"},controller_field{L"PlayerController"},pawn_field{L"Pawn"};
+    auto* viewport=object_at(engine,viewport_field);
+    auto* world=object_at(viewport,world_field);
+    auto* instance=object_at(world,instance_field);
     if(!instance) return nullptr;
-    auto* players=static_cast<ScriptArray*>(instance->GetValuePtrByPropertyNameInChain(L"LocalPlayers"));
+    auto* players=static_cast<ScriptArray*>(field_ptr(instance,players_field));
     if(!players || players->num<1 || players->num>8 || !players->data) return nullptr;
     auto* local=static_cast<UObject**>(players->data)[0];
     if(!local || local->IsUnreachable()) return nullptr;
-    return object_at(object_at(local,L"PlayerController"),L"Pawn");
+    return object_at(object_at(local,controller_field),pawn_field);
 }
 // The checks the Lua side made on a new pawn: a playable character or vehicle class, in the main game level.
 inline bool playable(UObject* pawn) {

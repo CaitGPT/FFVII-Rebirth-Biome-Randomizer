@@ -119,13 +119,18 @@ function M.new(config)
         emit('native_check',{query=query,kind=kind,native=a,ufunction=b,match=ok and a==b})
     end
     -- The player pawn's address once it is a playable character in the main game level, or nil.
+    -- The engine lasts the whole process: found once, its address kept, and checked again at most once a second.
     local function pawn()
         local engine=self.engine
-        if not valid(engine) then
-            engine=FindFirstOf('GameEngine');self.engine=engine
-            if not valid(engine) then return nil end
+        if not (engine and self.engine_address and self.now<(self.engine_until or 0)) then
+            if not valid(engine) then
+                engine=FindFirstOf('GameEngine') -- whole-game search ok: once per process, the engine is never replaced
+                self.engine=engine
+                if not valid(engine) then self.engine_address=nil;return nil end
+            end
+            self.engine_address=engine:GetAddress();self.engine_until=self.now+recheck_seconds
         end
-        local address=BiomeRandomizerPlayerPawn(engine:GetAddress())
+        local address=BiomeRandomizerPlayerPawn(self.engine_address)
         if not address then return nil end
         verify('pawn','present',address,function()
             local actor=resolve('/Script/Engine.Default__GameplayStatics'):GetPlayerPawn(engine.GameViewport,0)
