@@ -8,11 +8,45 @@ regions open), slot 17 (Grasslands, with some Fiend Intel done). An AI agent dro
 
 ## Offline
 
-- `python -m pytest runtime/tests`: 32 Lua 5.4 cases for the selector, counters, state file, unlocks and the per-tick cost
-  (for example, idle ticks do no lookups, table reads or story-flag reads).
+- `python -m pytest runtime/tests`: 62 Lua 5.4 cases for the selector, counters, state file, unlocks and the per-tick cost
+  (for example, idle ticks do no lookups, table reads or story-flag reads, and the engine is checked at most once a second).
 - `RuntimeArgumentTests.exe`, built with the DLL: the native argument reader, 18 valid combinations plus wrong and missing types.
+- `python tools/bench_tick.py --load-workers 8`: the Lua step on the test fixtures, idle and with eight busy-loop
+  processes on an 8-core machine (the benchmark itself at below-normal priority). 2026-12-08: median 0.021 ms idle and
+  0.045 ms loaded, 99th percentile 0.23 and 0.38 ms, none over 100 ms. The loaded run's largest step, 47 ms, was the
+  process waiting for a core.
 
 Offline cases use fake game objects and fake time. They don't count as game results.
+
+## In the game, 2026-12-08 (version 1.1.1, issue #5)
+
+Epic 1.005, UE4SS 3.0.1 with our 1.005 fix, Dynamic difficulty, the test harness's mods loaded. Every launch loaded the
+same Grasslands save from our save library into the autosave slot. One launch per build: 1.1.0 (`main.dll`
+`9a55e491…`), a candidate without the kept property offsets and window thread (`919071b6…`), and 1.1.1 (`a70b1aba…`). The CPU load was three or eight
+busy-loop processes at normal priority for the window. Stalls are the mod's own `slow_tick` lines (any tick over 100 ms);
+frame rate and game-thread time came from the OBS monitor.
+
+| Window (3 min unless noted) | 1.1.0 | 1.1.1 |
+| --- | --- | --- |
+| Standing in the field | 0 slow ticks, 29.8 fps | 0, 30 fps |
+| Same, 3 cores busy | 1 (124 ms, 37 other events inside) | 0, 30 fps |
+| 8 cores busy, the harness reading the game each second | 0 | 0, candidate build (the harness managed 33 reads, against 127 under 1.1.0) |
+| Riding to a camp and fighting it, 3 cores busy (4 min) | 0, 27.4 fps | 0, 28.8 fps (candidate build) |
+| Whole launch | 10 in 38 min, 110-219 ms, all in the player query with 19-337 other events inside, during route planning, actor scans and walking | 1 in 24 min: 162 ms at the save load (camp-table lookup 70 ms, writing 76 ms, no other events), under the loading screen |
+
+Per-step cost from 1.1.1's `step_cost` line, field, 3 cores busy: 0.26 ms in all (player 0.13 ms, spawn poll 0.10 ms,
+battle state 0.02 ms). Each dispatcher call averaged 0.29 ms, the largest 2.6 ms. The candidate before the last two
+changes (the kept property offsets and window thread) spent 0.8-0.9 ms a step, 0.41-0.46 ms of it finding the player.
+
+Camps: `Grassland_mob_02` (the game's Mandragora with two Ogre Orcs) came back as Enmidunk A, Enmidunk B and a Venorat
+under 1.1.0, the candidate and 1.1.1. Each fight was won, logged `fight_observed`, and moved the camp on to the same next
+roll. Settled battle frames showed Enmidunk A in 1.1.0 and the candidate, and a Shinra squad (Security Officer A) at
+`Grassland_midgamob_01` under the candidate. 1.1.1's fight was confirmed from the enemies the harness saw and the log,
+without a frame.
+
+Not covered: the rate in the issue (688 slow ticks in 16 minutes on 2026-12-06) did not happen here, even under 1.1.0,
+so the comparison is the shape of the stalls rather than that rate. Steam 1.005 was not run, because the change doesn't
+depend on the build.
 
 ## In the game, 2026-11-05 (version 1.0.0 candidates)
 

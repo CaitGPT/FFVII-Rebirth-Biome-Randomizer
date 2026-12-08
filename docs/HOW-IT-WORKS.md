@@ -97,14 +97,18 @@ About one roll in five makes a camp a squad. The save's chapter (`GetChapterProg
 `%LOCALAPPDATA%\FFVIIRebirthBiomeRandomizer\state-v1.json` holds the seed, each camp's counter and the unlocked fiends. It's
 written on a background thread (atomically, keeping the previous file), so a fight ending never waits for the disk.
 
-The Lua runs from a small native dispatcher on the game thread every 100 ms, on the mod's one long-lived Lua state. Work is only
-done when something changes. Idle ticks don't look objects up or read tables. Objects are found once and cached. When the game
+The Lua runs from a small native dispatcher on the game thread, on the mod's one long-lived Lua state, whenever the Lua says
+its next step is due (100 ms-1 s; about four times a second in the field). Its game queries (the player, battle state,
+party HP, enemy names, story flags) are made natively: properties read at offsets kept from the first lookup, and native
+game functions called directly rather than through `ProcessEvent`. The loader runs other mods' queued game-thread work
+inside every `ProcessEvent`, so a game call from the tick would host that work. Work is only done when something
+changes. Idle ticks don't look objects up or read tables. Objects are found once and cached. When the game
 quits, the dispatcher stops at the first quit event, before the world is torn down.
 
 When spawn levels arrive, the native poll names the camps that came with them. Only those camps' tables are prepared, at
 most one table a tick, and a table found once is kept for its later camps and for putting it back when its level leaves.
-A tick over 100 ms is logged at once, and the Lua logs a `slow_step` event that names which part took the time. A part
-that is a single game call can also hold other mods' queued game-thread work, which the engine runs inside it.
+A tick over 100 ms is logged at once with how many game events ran inside it, and the Lua logs a `slow_step` event that
+names which part took the time. Every 600 steps a `step_cost` line gives each part's average.
 
 The DLL checks the SHA-256 of the running `UE4SS.dll` before registering anything, because a C++ mod is tied to the exact loader
 build it was compiled against. On any other build the mod stays off and says so in `UE4SS.log`.

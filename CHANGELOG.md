@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.1 (2026-12-08)
+
+- No more long frame stalls in the field ([#5](https://github.com/CaitGPT/FFVII-Rebirth-Biome-Randomizer/issues/5)).
+  In 1.1.0 each game query in the mod's tick was a game function call, and the loader runs every other mod's queued
+  game-thread work inside each such call. That queued work showed up as 100 ms-3 s "pawn" ticks. The tick now reads
+  the game's objects directly and makes no game function calls, so other mods' queued work no longer runs inside it.
+- The tick runs only when a step is due (about 4 times a second in the field, 2 in battle, 1 at the title), down from
+  every 100 ms. It checks the game's interfaces and the world once a second instead of on every step.
+- The player is found through property offsets kept from the first lookup, not by name on every step. The game
+  window's thread is kept for a second instead of being searched for on every query.
+- Measured on Epic 1.005 in the Grasslands (one launch each, same save, 3-minute windows, the test harness loaded):
+
+  | | 1.1.0 | 1.1.1 |
+  | --- | --- | --- |
+  | Ticks over 100 ms in the launch | 10 in 38 min (110-219 ms, 19-337 other events inside) | 1 in 24 min: 162 ms at the save load, under the loading screen, preparing a camp table |
+  | Field, idle and with 3 busy CPU cores | 0 and 1 (124 ms) | 0 and 0 |
+  | Time in each tick call, field (average, largest) | 0.37-0.71 ms, up to 210 ms | 0.29 ms, up to 2.6 ms |
+
+  Offline, the Lua step itself takes 0.02 ms on an idle machine and 0.05 ms with every core busy
+  (`tools/bench_tick.py`). The long ticks were other work run inside the mod's game calls, made longer when the CPU was
+  busy. We did not reproduce the issue's rate (688 slow ticks in 16 minutes) on this machine, even with 1.1.0.
+- Camps still change as before: Grassland_mob_02 came back as Enmidunk A and B with a Venorat in both builds, and the
+  fight moved it on.
+- Two test switches for crash investigation, off unless their file exists: `verify-native.txt` (`on`) compares each
+  direct read with the game call once and logs both, and `spawn-fill.txt` (`off`) leaves every camp to the game.
+
 ## 1.1.0 (2026-11-08)
 
 - Shinra and bandit squads: about one roll in five, a camp in Midgar's outskirts, the Grasslands, Junon, Corel or
