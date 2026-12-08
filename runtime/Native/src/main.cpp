@@ -150,6 +150,15 @@ DWORD window_thread() {
     },reinterpret_cast<LPARAM>(&search));
     return search.thread;
 }
+// The same, kept for a second: the game queries check it on every call, and EnumWindows walks every top-level window
+// on the desktop (with OBS, browsers and the rest open, a few hundred) on the game thread. Table writes still ask
+// window_thread() each time. Game thread only, like its callers.
+DWORD recent_window_thread() {
+    static DWORD thread{};static ULONGLONG checked_at{};
+    const auto now=GetTickCount64();
+    if(!thread || now-checked_at>=1000) {thread=window_thread();checked_at=now;}
+    return thread;
+}
 bool uncertain_write{};
 Table validate(std::uintptr_t address,std::size_t table_index) {
     if(table_index>=reviewed::table_count) throw std::runtime_error("unknown_table");
@@ -558,7 +567,7 @@ struct Arguments {
             objects[static_cast<std::size_t>(i)]=reinterpret_cast<RC::Unreal::UObject*>(address);
         }
         if(with_text) {text=std::string(lua.get_string(1));if(text.size()>4096) return;}
-        const auto thread=window_thread();
+        const auto thread=recent_window_thread();
         ok=thread!=0 && thread==GetCurrentThreadId();
     }
 };
