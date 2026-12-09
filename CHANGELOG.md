@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 (2026-12-09)
 
 - Fixed: a Grasslands or Corel desert bandit squad could include the bandit who rides the Devil Ride. The game seats
   him on the bike, so on his own he stood half sunk in the ground, with his health bar off to one side, and fights with
   him dragged on. Squads now use the same bandit on foot (the spiked-bat one) and never the rider.
+- Only the squad list changed. The DLL is 1.1.1's, so `UE4SS.log` still names it 1.1.1.
 
 ## 1.1.1 (2026-12-08)
 
