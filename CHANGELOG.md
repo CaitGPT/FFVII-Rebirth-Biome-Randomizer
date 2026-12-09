@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a Grasslands or Corel desert bandit squad could include the bandit who rides the Devil Ride. The game seats
+  him on the bike, so on his own he stood half sunk in the ground, with his health bar off to one side, and fights with
+  him dragged on. Squads now use the same bandit on foot (the spiked-bat one) and never the rider.
+
 ## 1.1.1 (2026-12-08)
 
 - No more long frame stalls in the field ([#5](https://github.com/CaitGPT/FFVII-Rebirth-Biome-Randomizer/issues/5)).

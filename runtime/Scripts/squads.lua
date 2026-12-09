@@ -21,7 +21,7 @@ M.resident={
     'mobcolvr_EN0008_00_Vice_Standard_Scimitar_00',          -- r14 Bandit
     'mobcolvr_EN0008_00_Vice_Standard_IronPipe_00',          -- r15 Bandit
     'mobcolvr_EN0008_01_Vice_VariationA_Axe_00',             -- r16 Bandit
-    'mobcolvr_EN0008_02_Vice_VariationB_00',                 -- r17 Bandit
+    'mobcolvr_EN0008_02_Vice_VariationB_00',                 -- r17 the Devil Ride's rider: never drawn (below)
     'mobcolvr_EN0008_02_Vice_VariationB_SpikedBat_00',       -- r18 Bandit
     'mobcolvr_EN0009_20_CorneoLackey_GreedAEnd2_00',         -- r19 Thug
     'mobcolvr_EN0009_21_CorneoLackey_GreedBEnd2_00',         -- r20 Thug
@@ -30,7 +30,10 @@ M.resident={
 local security,grenadier,elite_grenadier,riot,flame,operator=0,1,2,3,4,5
 local junon_security,junon_elite_security,junon_grenadier,junon_riot=6,7,8,9
 local sweeper,slugray,slugray_g,scrutineye=10,11,12,13
-local bandits={14,15,16,17,18}
+-- r17 is the bandit who rides the Devil Ride: the game seats him on the bike, so on his own he stands sunk in the
+-- ground with his health bar off to one side. r18 is the same bandit on foot. r17 stays in the list so the numbers
+-- keep matching the native one.
+local bandits={14,15,16,18}
 local thugs={19,20,21}
 M.sweeper=sweeper
 local function join(...)

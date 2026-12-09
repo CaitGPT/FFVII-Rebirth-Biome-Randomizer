@@ -17,7 +17,8 @@ SECURITY, GRENADIER, ELITE_GRENADIER, RIOT, FLAME, OPERATOR = 'SecuritySoldier_S
 J_SECURITY, J_ELITE, J_GRENADIER, J_RIOT = 'SecuritySoldier_JunonEnd2', 'SecuritySoldier_SeniorJunonEnd2', \
     'GrenadeSoldier_JunonEnd2', 'ShieldSoldier_JunonEnd2'
 SWEEPER, SLUGRAY, SLUGRAY_G, SCRUTINEYE = 'Sweeper_Standard', 'StunRay_Standard', 'StunRay_GroundtypeEnd2', 'MonoDrive_ScrutinEyeEnd2'
-BANDITS = {'Vice_Standard_Scimitar', 'Vice_Standard_IronPipe', 'Vice_VariationA_Axe', 'Vice_VariationB', 'Vice_VariationB_SpikedBat'}
+# Not 'Vice_VariationB': the Devil Ride's rider, who spawns half sunk without his bike (2026-12-09).
+BANDITS = {'Vice_Standard_Scimitar', 'Vice_Standard_IronPipe', 'Vice_VariationA_Axe', 'Vice_VariationB_SpikedBat'}
 THUGS = {'CorneoLackey_GreedAEnd2', 'CorneoLackey_GreedBEnd2', 'CorneoLackey_GreedCEnd2'}
 PLAN = {
     ('1100-MIDGA', 'Grassland_midgamob_01'): ({SECURITY, GRENADIER, SLUGRAY}, {RIOT, FLAME, SLUGRAY_G}, set()),
@@ -78,6 +79,14 @@ class Squads(unittest.TestCase):
         lua = lua_runtime()
         for name in lua.eval('package.loaded.squads.resident').values():
             self.assertRegex(name, r'^mobcolvr_EN\d{4}_\d{2}_[A-Za-z0-9_]+_00$')
+
+    def test_no_pool_offers_the_devil_rides_rider(self):
+        lua = lua_runtime();squads = lua.eval('package.loaded.squads')
+        rider = list(lua.eval('package.loaded.squads.resident').values()).index('mobcolvr_EN0008_02_Vice_VariationB_00')
+        for unit in squads.pools.keys():
+            got = squads.unit_pool(unit, lua.table_from({'chapter_select': True, 'chapter': 14}))
+            with self.subTest(unit=unit):
+                self.assertNotIn(rider, [] if got is None else list(got.values()))
 
     def test_the_regions_match_the_approved_plan(self):
         lua = lua_runtime();squads = lua.eval('package.loaded.squads')
